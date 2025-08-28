@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Interval Beeper</title>
+
+  <!-- iOS Home Screen support -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Beeper">
+  <link rel="apple-touch-icon" href="icon-256.png">
+
+  <!-- PWA -->
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#2463eb"/>
+
+  <style>
+    :root { font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; }
+    body { margin: 16px; line-height: 1.45; }
+    h1 { font-size: 1.25rem; margin: 0 0 6px; }
+    .card { max-width: 720px; border: 1px solid #e5e7eb; border-radius: 14px; padding: 16px; margin: 0 auto; box-shadow: 0 1px 0 rgba(0,0,0,.02); }
+    .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+    label { display: block; font-size: .9rem; opacity: .85; margin-bottom: 4px; }
+    input[type="number"] { width: 6rem; padding: 10px; border-radius: 10px; border: 1px solid #cbd5e1; }
+    input[type="range"] { width: 220px; }
+    select { padding: 10px; border-radius: 10px; border: 1px solid #cbd5e1; }
+    button { padding: 11px 14px; border: 0; border-radius: 12px; cursor: pointer; }
+    button.primary { background: #2463eb; color: white; }
+    button.secondary { background: #eef2f6; }
+    button.danger { background: #ef4444; color: white; }
+    .timer { font-variant-numeric: tabular-nums; font-size: 2.3rem; margin: 12px 0; }
+    .pill { display: inline-block; font-size: .85rem; padding: 4px 10px; border-radius: 999px; background: #eef2f6; }
+    .hint { font-size: .92rem; opacity: .85; }
+    .spacer { height: 10px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+    .hr { height: 1px; background: #e5e7eb; margin: 12px 0; }
+    .small { font-size: .82rem; opacity: .8; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Interval Beeper</h1>
+    <div class="hint">Beep every set interval so you can do your thing while music plays.</div>
+    <div class="spacer"></div>
+
+    <div class="grid">
+      <div>
+        <label>Interval — minutes</label>
+        <input id="mins" type="number" min="0" value="3" />
+      </div>
+      <div>
+        <label>Interval — seconds</label>
+        <input id="secs" type="number" min="0" max="59" value="0" />
+      </div>
+      <div>
+        <label>Beep volume</label>
+        <input id="volume" type="range" min="0" max="100" value="80" />
+      </div>
+      <div>
+        <label>Beep length (ms)</label>
+        <input id="length" type="number" min="50" max="3000" value="500" />
+      </div>
+      <div>
+        <label>Beep pitch</label>
+        <select id="pitch">
+          <option value="660">Low</option>
+          <option value="880" selected>Medium</option>
+          <option value="1200">High</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="spacer"></div>
+    <div class="row">
+      <button id="start" class="primary">Start</button>
+      <button id="stop" class="danger" disabled>Stop</button>
+      <button id="test" class="secondary">Test beep</button>
+      <span class="pill" id="status">idle</span>
+    </div>
+
+    <div class="timer" id="countdown">00:00</div>
+    <div class="hint">Next beep in <span id="nextBeep">—</span>. Elapsed: <span id="elapsed">00:00:00</span></div>
+
+    <div class="hr"></div>
+    <details>
+      <summary>Tips</summary>
+      <ul class="small">
+        <li>iOS: Add to Home Screen for best reliability (Share → Add to Home Screen).</li>
+        <li>Keep the app visible to avoid background throttling on some phones.</li>
+        <li>Allow notifications to also see a banner on each interval.</li>
+        <li>If your music app is playing, the beep will play on top of it.</li>
+      </ul>
+    </details>
+  </div>
+
+<script>
+(() => {
+  // Elements
+  const $ = (id) => document.getElementById(id);
+  const mins = $("mins");
+  const secs = $("secs");
+  const volume = $("volume");
+  const length = $("length");
+  const pitch = $("pitch");
+  const countdown = $("countdown");
+  const nextBeep = $("nextBeep");
+  const elapsedEl = $("elapsed");
+  const status = $("status");
+  const startBtn = $("start");
+  const stopBtn = $("stop");
+  const testBtn = $("test");
+
+  // Web Audio
+  let audioCtx = null;
+  let masterGain = null;
+
+  function ensureAudio() {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      masterGain = audioCtx.createGain();
+      masterGain.connect(audioCtx.destination);
+    }
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    masterGain.gain.value = Number(volume.value) / 100;
+  }
+
+  function beep(freq, ms) {
+    ensureAudio();
+    const oscillator = audioCtx.createOscillator();
+    const gainNode = audioCtx.createGain();
+    oscillator.type = "sine";
+    oscillator.frequency.value = Number(freq);
+    oscillator.connect(gainNode);
+    gainNode.connect(masterGain);
+
+    const t = audioCtx.currentTime;
+    const dur = Math.max(0.05, Number(ms) / 1000);
+    gainNode.gain.setValueAtTime(0, t);
+    gainNode.gain.linearRampToValueAtTime(1.0, t + 0.01);
+    gainNode.gain.linearRampToValueAtTime(0.0, t + dur);
+    oscillator.start(t);
+    oscillator.stop(t + dur);
+
+    if (navigator.vibrate) {
+      try { navigator.vibrate([150, 80, 150]); } catch {}
+    }
+  }
+
+  // Notifications
+  async function notify(text) {
+    try {
+      if (!("Notification" in window)) return;
+      if (Notification.permission === "granted") {
+        new Notification(text);
+      } else if (Notification.permission !== "denied") {
+        const p = await Notification.requestPermission();
+        if (p === "granted") new Notification(text);
+      }
+    } catch {}
+  }
+
+  // Wake Lock (keep screen on)
+  let wakeLock = null;
+  async function requestWakeLock() {
+    try {
+      if ("wakeLock" in navigator) {
+        wakeLock = await navigator.wakeLock.request("screen");
+        wakeLock.addEventListener("release", () => {});
+      }
+    } catch {}
+  }
+  async function releaseWakeLock() {
+    try {
+      if (wakeLock) { await wakeLock.release(); wakeLock = null; }
+    } catch {}
+  }
+
+  // Timer logic (aligned to wall-clock to reduce drift)
+  let running = false;
+  let startTime = 0;
+  let nextBeepTime = 0;
+  let rAF = 0;
+
+  function getIntervalMs() {
+    const m = Math.max(0, Number(mins.value) || 0);
+    const s = Math.max(0, Math.min(59, Number(secs.value) || 0));
+    return (m * 60 + s) * 1000;
+  }
+
+  function fmt(ms, withHours=false) {
+    const total = Math.max(0, Math.round(ms/1000));
+    const hh = Math.floor(total / 3600);
+    const mm = Math.floor((total % 3600) / 60);
+    const ss = total % 60;
+    const p2 = (n) => String(n).padStart(2, "0");
+    return withHours ? `${p2(hh)}:${p2(mm)}:${p2(ss)}` : `${p2(mm + hh*60)}:${p2(ss)}`;
+  }
+
+  function updateUI(now) {
+    const remaining = Math.max(0, nextBeepTime - now);
+    countdown.textContent = fmt(remaining);
+    nextBeep.textContent = fmt(remaining);
+    elapsedEl.textContent = fmt(now - startTime, true);
+  }
+
+  function loop() {
+    if (!running) return;
+    const now = Date.now();
+    updateUI(now);
+    if (now >= nextBeepTime) {
+      beep(pitch.value, length.value);
+      notify("Interval reached");
+      const interval = getIntervalMs();
+      // Schedule next beep aligned to multiples of interval from startTime
+      const elapsed = now - startTime;
+      const n = Math.floor(elapsed / interval) + 1;
+      nextBeepTime = startTime + n * interval;
+    }
+    rAF = requestAnimationFrame(loop);
+  }
+
+  function start() {
+    const interval = getIntervalMs();
+    if (!interval || interval < 250) {
+      alert("Set an interval of at least 1 second.");
+      return;
+    }
+    ensureAudio();
+    running = true;
+    startTime = Date.now();
+    nextBeepTime = startTime + interval;
+    status.textContent = "running";
+    startBtn.disabled = true;
+    stopBtn.disabled = false;
+    requestWakeLock();
+    notify("Beeper started");
+    loop();
+  }
+
+  function stop() {
+    running = false;
+    cancelAnimationFrame(rAF);
+    status.textContent = "stopped";
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+    releaseWakeLock();
+  }
+
+  startBtn.addEventListener("click", start);
+  stopBtn.addEventListener("click", stop);
+  testBtn.addEventListener("click", () => beep(pitch.value, length.value));
+  volume.addEventListener("input", () => {
+    if (masterGain) masterGain.gain.value = Number(volume.value)/100;
+  });
+
+  // Register SW
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("./sw.js");
+    });
+  }
+
+  // iOS PWA standalone: prevent gestures from accidentally zooming
+  document.addEventListener("gesturestart", (e) => e.preventDefault());
+
+  // Prime audio on first user gesture to allow subsequent beeps
+  window.addEventListener("click", ensureAudio, { once: true });
+})();
+</script>
+</body>
+</html>
